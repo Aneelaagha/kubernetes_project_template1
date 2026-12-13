@@ -12,57 +12,93 @@ spec:
       rego: |
         package k8sdeploymentstandards
 
+        name := object.get(input.review.object.metadata, "name", input.review.object.metadata.generateName)
+
         pod_spec[spec] {
           input.review.object.kind == "Pod"
           spec := input.review.object.spec
         }
         pod_spec[spec] {
-          input.review.object.kind != "Pod"
           spec := input.review.object.spec.template.spec
         }
 
-        containers[c] {
+        # Long-running containers need limits and probes.
+        app_containers[c] {
           c := pod_spec[_].containers[_]
         }
 
+        # Security rules cover every container, including init and debug ones.
+        all_containers[c] {
+          c := pod_spec[_][field][_]
+          container_fields[field]
+        }
+        container_fields := {"containers", "initContainers", "ephemeralContainers"}
+
         violation[{"msg": msg}] {
-          containers[c]
+          c := all_containers[_]
           c.securityContext.privileged == true
-          msg := sprintf("%v: privileged containers are forbidden (container %q)", [input.review.object.metadata.name, c.name])
+          msg := sprintf("%v: privileged containers are forbidden (container %q)", [name, c.name])
         }
 
         violation[{"msg": msg}] {
-          containers[c]
-          c.securityContext.allowPrivilegeEscalation != false
-          msg := sprintf("%v: allowPrivilegeEscalation must be false (container %q)", [input.review.object.metadata.name, c.name])
+          c := all_containers[_]
+          not escalation_disabled(c)
+          msg := sprintf("%v: allowPrivilegeEscalation must be false (container %q)", [name, c.name])
+        }
+        escalation_disabled(c) {
+          c.securityContext.allowPrivilegeEscalation == false
         }
 
         violation[{"msg": msg}] {
-          containers[c]
+          spec := pod_spec[_]
+          host := ["hostNetwork", "hostPID", "hostIPC"][_]
+          spec[host] == true
+          msg := sprintf("%v: %v is forbidden", [name, host])
+        }
+
+        violation[{"msg": msg}] {
+          volume := pod_spec[_].volumes[_]
+          volume.hostPath
+          msg := sprintf("%v: hostPath volumes are forbidden (volume %q)", [name, volume.name])
+        }
+
+        violation[{"msg": msg}] {
+          c := all_containers[_]
+          not pinned(c.image)
+          msg := sprintf("%v: image needs a fixed tag or digest, not :latest (container %q)", [name, c.name])
+        }
+        pinned(image) {
+          contains(image, "@sha256:")
+        }
+        pinned(image) {
+          parts := split(image, "/")
+          last := parts[count(parts) - 1]
+          contains(last, ":")
+          not endswith(last, ":latest")
+        }
+
+        violation[{"msg": msg}] {
+          c := app_containers[_]
           not c.resources.limits.cpu
-          msg := sprintf("%v: CPU limit is required (container %q)", [input.review.object.metadata.name, c.name])
+          msg := sprintf("%v: CPU limit is required (container %q)", [name, c.name])
         }
 
         violation[{"msg": msg}] {
-          containers[c]
+          c := app_containers[_]
           not c.resources.limits.memory
-          msg := sprintf("%v: memory limit is required (container %q)", [input.review.object.metadata.name, c.name])
+          msg := sprintf("%v: memory limit is required (container %q)", [name, c.name])
         }
 
         violation[{"msg": msg}] {
-          containers[c]
-          endswith(c.image, ":latest")
-          msg := sprintf("%v: floating :latest tag is forbidden (container %q)", [input.review.object.metadata.name, c.name])
-        }
-
-        violation[{"msg": msg}] {
-          containers[c]
+          c := app_containers[_]
+          not input.review.object.kind == "Pod"
           not c.readinessProbe
-          msg := sprintf("%v: readinessProbe is required (container %q)", [input.review.object.metadata.name, c.name])
+          msg := sprintf("%v: readinessProbe is required (container %q)", [name, c.name])
         }
 
         violation[{"msg": msg}] {
-          containers[c]
+          c := app_containers[_]
+          not input.review.object.kind == "Pod"
           not c.livenessProbe
-          msg := sprintf("%v: livenessProbe is required (container %q)", [input.review.object.metadata.name, c.name])
+          msg := sprintf("%v: livenessProbe is required (container %q)", [name, c.name])
         }

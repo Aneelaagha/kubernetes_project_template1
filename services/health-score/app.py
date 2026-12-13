@@ -1,100 +1,141 @@
-"""Platform Health Score API.
+"""Platform Health Score: JSON API, Prometheus metrics and a small dashboard."""
+from __future__ import annotations
 
-Aggregates DORA delivery signal, reliability (MTTR proxy), cost efficiency and
-Gatekeeper compliance into one 0-100 score, exposed as JSON for Backstage and as
-Prometheus gauges for alerting.
-"""
+import logging
 import os
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
 import httpx
-from fastapi import FastAPI
-from fastapi.responses import Response
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, Gauge, generate_latest
 
-PROM = os.getenv("PROMETHEUS_URL", "http://prometheus-server.monitoring.svc:80")
-TIMEOUT = float(os.getenv("PROM_TIMEOUT_SECONDS", "3"))
-WEIGHTS = {"delivery": 0.35, "reliability": 0.30, "cost": 0.15, "compliance": 0.20}
+import scoring
 
-QUERIES = {
-    "delivery": (
-        'sum(rate(argocd_app_sync_total{phase="Succeeded"}[7d]))'
-        " / clamp_min(sum(rate(argocd_app_sync_total[7d])), 0.001)"
+log = logging.getLogger("health-score")
+
+PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://prometheus-server.monitoring.svc:80")
+TIMEOUT_SECONDS = float(os.getenv("PROM_TIMEOUT_SECONDS", "3"))
+# Caching keeps a busy dashboard (or a hostile client) from hammering Prometheus.
+CACHE_SECONDS = float(os.getenv("CACHE_SECONDS", "15"))
+# Sample numbers for trying the dashboard without a cluster. The UI labels them clearly.
+DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() == "true"
+DEMO_MEASUREMENTS = {"delivery": 0.97, "reliability": 140.0, "cost": 0.48, "compliance": 1.0}
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; "
+        "form-action 'self'; frame-ancestors 'none'"
     ),
-    "mttr_seconds": "avg(platform_mttr_seconds) or vector(120)",
-    "cpu_utilisation": (
-        'sum(kube_pod_container_resource_requests{resource="cpu"})'
-        ' / clamp_min(sum(kube_node_status_allocatable{resource="cpu"}), 1)'
-    ),
-    "violations": "sum(gatekeeper_violations) or vector(0)",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
 }
 
-app = FastAPI(title="Platform Health Score", version="1.1.0")
-GAUGE = Gauge("platform_health_score", "Composite platform health score (0-100)", ["pillar"])
+GAUGE = Gauge("platform_health_score", "Platform health score (0-100)", ["pillar"])
+
+# The interactive API docs load scripts from a CDN and describe the service to
+# anyone who can reach it, so they are switched off.
+app = FastAPI(
+    title="Platform Health Score",
+    version="2.0.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+_cache_lock = threading.Lock()
+_cached: tuple[float, dict] | None = None
 
 
-def prom_query(expr: str):
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.update(SECURITY_HEADERS)
+    response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
+def query_prometheus(client: httpx.Client, expression: str) -> float | None:
+    """Return the first value of an instant query, or None if there isn't one."""
     try:
-        r = httpx.get(f"{PROM}/api/v1/query", params={"query": expr}, timeout=TIMEOUT)
-        r.raise_for_status()
-        result = r.json()["data"]["result"]
+        response = client.get("/api/v1/query", params={"query": expression})
+        response.raise_for_status()
+        result = response.json()["data"]["result"]
         return float(result[0]["value"][1]) if result else None
-    except Exception:
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
+        log.warning("Prometheus query failed: %s", error)
         return None
 
 
-def clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
-    return max(low, min(high, value))
+def collect_measurements() -> dict[str, float | None]:
+    with httpx.Client(base_url=PROMETHEUS_URL, timeout=TIMEOUT_SECONDS) as client:
+        return {p.key: query_prometheus(client, p.query) for p in scoring.PILLARS}
 
 
-def score_delivery(sync_success) -> float:
-    return clamp(sync_success if sync_success is not None else 0.97)
+def publish_metrics(report: dict) -> None:
+    values = {**report["pillars"], "total": report["score"]}
+    for pillar, value in values.items():
+        if value is not None:
+            GAUGE.labels(pillar=pillar).set(value)
+            continue
+        # Drop the series so alerts don't act on a stale number.
+        try:
+            GAUGE.remove(pillar)
+        except KeyError:
+            pass
 
 
-def score_reliability(mttr) -> float:
-    mttr = 120.0 if mttr is None else mttr
-    return clamp(1 - (mttr / 900.0))  # 15 min = 0, 0 s = 1
+def current_report() -> dict:
+    global _cached
+    with _cache_lock:
+        if _cached and time.monotonic() - _cached[0] < CACHE_SECONDS:
+            return _cached[1]
+
+        if DEMO_MODE:
+            report = scoring.build_report(DEMO_MEASUREMENTS)
+            report["source"] = "demo"
+        else:
+            report = scoring.build_report(collect_measurements())
+            publish_metrics(report)
+
+        report["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        _cached = (time.monotonic(), report)
+        return report
 
 
-def score_cost(utilisation) -> float:
-    utilisation = 0.55 if utilisation is None else utilisation
-    return clamp(1 - abs(utilisation - 0.65) / 0.65)  # reward 65% request utilisation
+def reset_cache() -> None:
+    global _cached
+    with _cache_lock:
+        _cached = None
 
 
-def score_compliance(violations) -> float:
-    violations = 0 if violations is None else violations
-    return clamp(1 / (1 + violations / 5.0))
-
-
-def build_report() -> dict:
-    raw = {k: prom_query(q) for k, q in QUERIES.items()}
-    pillars = {
-        "delivery": score_delivery(raw["delivery"]),
-        "reliability": score_reliability(raw["mttr_seconds"]),
-        "cost": score_cost(raw["cpu_utilisation"]),
-        "compliance": score_compliance(raw["violations"]),
-    }
-    total = round(sum(pillars[k] * WEIGHTS[k] for k in WEIGHTS) * 100, 1)
-    for pillar, value in pillars.items():
-        GAUGE.labels(pillar=pillar).set(round(value * 100, 1))
-    return {
-        "score": total,
-        "grade": "A" if total >= 90 else "B" if total >= 75 else "C" if total >= 60 else "D",
-        "pillars": {k: round(v * 100, 1) for k, v in pillars.items()},
-        "weights": WEIGHTS,
-        "source": "prometheus" if any(v is not None for v in raw.values()) else "fallback",
-        "raw": raw,
-    }
+@app.get("/")
+def dashboard():
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/healthz")
-def healthz():
+async def healthz():  # async: answers even when worker threads are busy
     return {"status": "ok"}
 
 
 @app.get("/score")
 def score():
-    return build_report()
+    return current_report()
 
 
 @app.get("/metrics")
 def metrics():
+    current_report()  # so a scrape is meaningful even if nobody has opened the dashboard
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

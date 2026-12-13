@@ -2,7 +2,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
-  name: success-rate
+  name: {{ include "api-service.name" . }}-success-rate
   labels: {{- include "api-service.labels" . | nindent 4 }}
 spec:
   args:

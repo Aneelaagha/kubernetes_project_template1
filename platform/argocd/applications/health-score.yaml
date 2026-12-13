@@ -4,7 +4,7 @@ metadata:
   name: health-score
   namespace: argocd
 spec:
-  project: default
+  project: platform
   source:
     repoURL: https://github.com/OWNER/k8s-self-service-platform.git
     targetRevision: HEAD

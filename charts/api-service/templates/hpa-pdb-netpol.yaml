@@ -3,6 +3,7 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: {{ include "api-service.name" . }}
+  labels: {{- include "api-service.labels" . | nindent 4 }}
 spec:
   scaleTargetRef: {apiVersion: argoproj.io/v1alpha1, kind: Rollout, name: {{ include "api-service.name" . }}}
   minReplicas: {{ .Values.autoscaling.minReplicas }}
@@ -19,12 +20,11 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: {{ include "api-service.name" . }}
+  labels: {{- include "api-service.labels" . | nindent 4 }}
 spec:
   minAvailable: {{ .Values.pdb.minAvailable }}
   selector:
-    matchLabels:
-      app.kubernetes.io/name: {{ include "api-service.name" . }}
-      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchLabels: {{- include "api-service.selectorLabels" . | nindent 6 }}
 ---
 {{- end }}
 {{- if .Values.networkPolicy.enabled }}
@@ -32,17 +32,22 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "api-service.name" . }}
+  labels: {{- include "api-service.labels" . | nindent 4 }}
 spec:
   podSelector:
-    matchLabels:
-      app.kubernetes.io/name: {{ include "api-service.name" . }}
+    matchLabels: {{- include "api-service.selectorLabels" . | nindent 6 }}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
-        - namespaceSelector: {{- toYaml .Values.networkPolicy.ingressNamespaceSelector | nindent 10 }}
-      ports: [{port: 8080, protocol: TCP}]
+        {{- range .Values.networkPolicy.ingressNamespaces }}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ . }}}}
+        {{- end }}
+      ports: [{port: {{ .Values.containerPort }}, protocol: TCP}]
   egress:
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-      ports: [{port: 53, protocol: UDP}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    {{- with .Values.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 {{- end }}

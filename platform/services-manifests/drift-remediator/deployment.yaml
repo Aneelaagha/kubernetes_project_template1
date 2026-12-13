@@ -1,3 +1,11 @@
+# Needs a Secret called "drift-remediator" in this namespace. See the README.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: drift-remediator
+  namespace: platform
+automountServiceAccountToken: false
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,18 +14,23 @@ metadata:
   labels: {app.kubernetes.io/name: drift-remediator, platform/owner: platform-team}
 spec:
   replicas: 1
+  strategy: {type: Recreate}   # two copies would open duplicate issues
   selector:
     matchLabels: {app.kubernetes.io/name: drift-remediator}
   template:
     metadata:
       labels: {app.kubernetes.io/name: drift-remediator}
     spec:
-      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      serviceAccountName: drift-remediator
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: app
-          image: ghcr.io/OWNER/drift-remediator:1.0.0
+          image: ghcr.io/OWNER/drift-remediator:2.0.0
+          ports: [{name: http, containerPort: 8080}]
           env:
-            - {name: ARGOCD_URL, value: "http://argocd-server.argocd.svc"}
+            - {name: ARGOCD_URL, value: "https://argocd-server.argocd.svc"}
+            - {name: ARGOCD_CA_FILE, value: /etc/argocd-ca/ca.crt}
             - name: ARGOCD_TOKEN
               valueFrom: {secretKeyRef: {name: drift-remediator, key: argocd-token}}
             - name: GITHUB_TOKEN
@@ -31,5 +44,31 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
-          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 10}
-          livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 20}
+          volumeMounts:
+            - {name: argocd-ca, mountPath: /etc/argocd-ca, readOnly: true}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+      volumes:
+        - name: argocd-ca
+          secret:
+            secretName: drift-remediator
+            items: [{key: argocd-ca, path: ca.crt}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: drift-remediator
+  namespace: platform
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: drift-remediator}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: argocd}}
+      ports: [{port: 8080, protocol: TCP}]
+    - ports: [{port: 443, protocol: TCP}]   # GitHub's API

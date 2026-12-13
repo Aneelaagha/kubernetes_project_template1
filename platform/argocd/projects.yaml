@@ -1,0 +1,35 @@
+# Two narrow projects instead of "default", which can deploy anything anywhere.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Platform components, managed by the platform team.
+  sourceRepos:
+    - https://github.com/OWNER/k8s-self-service-platform.git
+    - https://argoproj.github.io/argo-helm
+    - https://open-policy-agent.github.io/gatekeeper/charts
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: argocd}
+    - {server: https://kubernetes.default.svc, namespace: platform}
+    - {server: https://kubernetes.default.svc, namespace: argo-rollouts}
+    - {server: https://kubernetes.default.svc, namespace: gatekeeper-system}
+  clusterResourceWhitelist:
+    - {group: "*", kind: "*"}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: services
+  namespace: argocd
+spec:
+  description: Application teams' services. Namespaced resources only.
+  sourceRepos:
+    - https://github.com/OWNER/k8s-self-service-platform.git
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: "*-dev"}
+    - {server: https://kubernetes.default.svc, namespace: "*-staging"}
+    - {server: https://kubernetes.default.svc, namespace: "*-prod"}
+  clusterResourceWhitelist:
+    - {group: "", kind: Namespace}

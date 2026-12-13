@@ -1,0 +1,35 @@
+# Turns every apps/<name>/values.yaml into a deployed service.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services
+  namespace: argocd
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/OWNER/k8s-self-service-platform.git
+        revision: HEAD
+        files:
+          - path: apps/*/values.yaml
+  template:
+    metadata:
+      name: "{{.path.basename}}"
+      labels: {environment: "{{.environment}}"}
+    spec:
+      project: services
+      source:
+        repoURL: https://github.com/OWNER/k8s-self-service-platform.git
+        targetRevision: HEAD
+        path: charts/api-service
+        helm:
+          releaseName: "{{.path.basename}}"
+          valueFiles: ["/apps/{{.path.basename}}/values.yaml"]
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{.path.basename}}-{{.environment}}"
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}
+        syncOptions: [CreateNamespace=true]

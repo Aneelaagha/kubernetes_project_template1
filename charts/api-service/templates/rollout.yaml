@@ -4,12 +4,12 @@ metadata:
   name: {{ include "api-service.name" . }}
   labels: {{- include "api-service.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
   revisionHistoryLimit: 5
   selector:
-    matchLabels:
-      app.kubernetes.io/name: {{ include "api-service.name" . }}
-      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchLabels: {{- include "api-service.selectorLabels" . | nindent 6 }}
   strategy:
     canary:
       {{- if .Values.canary.enabled }}
@@ -17,7 +17,7 @@ spec:
         {{- toYaml .Values.canary.steps | nindent 8 }}
       analysis:
         templates:
-          - templateName: success-rate
+          - templateName: {{ include "api-service.name" . }}-success-rate
         startingStep: 1
         args:
           - name: service-name
@@ -27,34 +27,48 @@ spec:
       maxUnavailable: 0
   template:
     metadata:
-      labels:
-        app.kubernetes.io/name: {{ include "api-service.name" . }}
-        app.kubernetes.io/instance: {{ .Release.Name }}
+      labels: {{- include "api-service.labels" . | nindent 8 }}
     spec:
+      serviceAccountName: {{ include "api-service.name" . }}
+      automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+        runAsNonRoot: true
         runAsUser: {{ .Values.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.securityContext.runAsUser }}
         seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "api-service.selectorLabels" . | nindent 14 }}
       containers:
         - name: app
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
-            - {name: http, containerPort: 8080}
+            - {name: http, containerPort: {{ .Values.containerPort }}}
+          env:
+            - {name: PORT, value: "{{ .Values.containerPort }}"}
           resources: {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
             readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}
-            allowPrivilegeEscalation: {{ .Values.securityContext.allowPrivilegeEscalation }}
-            capabilities: {{- toYaml .Values.securityContext.capabilities | nindent 14 }}
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
           readinessProbe:
             httpGet: {path: {{ .Values.probes.path }}, port: http}
             initialDelaySeconds: {{ .Values.probes.initialDelaySeconds }}
             periodSeconds: {{ .Values.probes.periodSeconds }}
           livenessProbe:
             httpGet: {path: {{ .Values.probes.path }}, port: http}
-            initialDelaySeconds: 15
             periodSeconds: 20
           startupProbe:
             httpGet: {path: {{ .Values.probes.path }}, port: http}
             failureThreshold: 30
             periodSeconds: 5
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}

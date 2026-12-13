@@ -6,10 +6,16 @@ spec:
   enforcementAction: deny
   match:
     kinds:
+      # Bare Pods are included so the rules can't be sidestepped.
+      - apiGroups: [""]
+        kinds: ["Pod"]
       - apiGroups: ["apps", "argoproj.io"]
         kinds: ["Deployment", "StatefulSet", "DaemonSet", "Rollout"]
     excludedNamespaces:
       - kube-system
       - gatekeeper-system
       - argocd
+      - argo-rollouts
+      - ingress-nginx
+      - local-path-storage
       - monitoring

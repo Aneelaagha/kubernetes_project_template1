@@ -5,9 +5,7 @@ metadata:
   annotations:
     argocd/app-name: ${{ values.name }}
     backstage.io/kubernetes-id: ${{ values.name }}
-    grafana/dashboard-selector: "platform/owner=${{ values.owner }}"
 spec:
   type: service
-  lifecycle: production
-  owner: ${{ values.owner }}
-  system: ${{ values.name }}-system
+  lifecycle: ${{ 'production' if values.environment == 'prod' else 'experimental' }}
+  owner: ${{ values.owner | dump }}

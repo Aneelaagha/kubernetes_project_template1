@@ -1,13 +1,17 @@
+# Defaults for every service on the golden path. Override in apps/<name>/values.yaml.
+# values.schema.json rejects unsafe or malformed settings before they reach a cluster.
 nameOverride: ""
 owner: platform-team
 tier: standard            # standard | critical
+environment: dev          # dev | staging | prod
 
 image:
   repository: ghcr.io/OWNER/example-api
-  tag: "1.0.0"
+  tag: "1.0.0"            # pin a real version; "latest" is rejected
   pullPolicy: IfNotPresent
 
-replicaCount: 3
+containerPort: 8080
+replicaCount: 3           # only used when autoscaling is off
 
 resources:
   requests: {cpu: 100m, memory: 128Mi}
@@ -38,16 +42,16 @@ pdb:
 
 networkPolicy:
   enabled: true
-  ingressNamespaceSelector:
-    matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+  ingressNamespaces: [ingress-nginx, monitoring]
+  # Outbound traffic is denied apart from DNS. List what the service really needs, e.g.
+  #   - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}}]
+  #     ports: [{port: 5432, protocol: TCP}]
+  extraEgress: []
 
 serviceMonitor:
-  enabled: true
+  enabled: true           # rendered only if the Prometheus Operator is installed
   interval: 30s
 
 securityContext:
-  runAsNonRoot: true
   runAsUser: 65532
   readOnlyRootFilesystem: true
-  allowPrivilegeEscalation: false
-  capabilities: {drop: ["ALL"]}

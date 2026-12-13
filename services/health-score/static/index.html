@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Platform Console</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap">
+      <a class="brand" href="#overview">
+        <img src="/static/favicon.svg" alt="" width="26" height="26">
+        Platform Console
+      </a>
+      <nav aria-label="Sections">
+        <a href="#overview">Health</a>
+        <a href="#ship">Ship a service</a>
+        <a href="#help">When things break</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <section id="overview" aria-labelledby="headline">
+      <div id="banner" class="banner" role="status" hidden></div>
+
+      <div class="hero card">
+        <div class="ring">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="ring-track" cx="60" cy="60" r="52"></circle>
+            <circle id="ring-fill" class="ring-fill" cx="60" cy="60" r="52"
+                    pathLength="100" stroke-dasharray="0 100"></circle>
+          </svg>
+          <div class="ring-label">
+            <span id="score" class="score">–</span>
+            <span class="out-of">out of 100</span>
+          </div>
+        </div>
+        <div class="hero-text">
+          <p class="eyebrow">Platform health <span id="grade" class="grade" hidden></span></p>
+          <h1 id="headline">Checking on the platform…</h1>
+          <p class="muted" id="checked">One moment.</p>
+          <button id="refresh" type="button" class="button">Check again</button>
+        </div>
+      </div>
+
+      <ul id="pillars" class="pillars"></ul>
+      <p class="muted small">
+        Each area is scored from 0 to 100 and weighted into the total. Areas without data
+        are left out rather than guessed.
+      </p>
+    </section>
+
+    <section id="ship" aria-labelledby="ship-title">
+      <h2 id="ship-title">Ship a service</h2>
+      <p class="muted">
+        Fill this in to get the two files the golden path needs. Nothing is sent anywhere:
+        they are built in your browser, and you add them to Git in a pull request.
+      </p>
+
+      <div class="ship-grid">
+        <form id="ship-form" class="card" autocomplete="off">
+          <label>Service name
+            <input name="name" required placeholder="payments-api"
+                   pattern="[a-z][a-z0-9\-]{1,28}[a-z0-9]">
+            <span class="hint">3–30 characters: lowercase letters, numbers and dashes.</span>
+          </label>
+          <label>Owning team
+            <input name="owner" required placeholder="team-payments"
+                   pattern="[a-z][a-z0-9\-]{1,40}[a-z0-9]">
+            <span class="hint">Who gets asked when it misbehaves.</span>
+          </label>
+          <label>Container image
+            <input name="image" required placeholder="ghcr.io/your-org/payments-api"
+                   pattern="[a-z0-9]+([._\-][a-z0-9]+)*(:[0-9]+)?(\/[a-z0-9]+([._\-][a-z0-9]+)*)+">
+            <span class="hint">Registry and repository, without the tag.</span>
+          </label>
+          <div class="pair">
+            <label>Version tag
+              <input name="tag" required value="1.0.0" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}">
+            </label>
+            <label>Port
+              <input name="port" type="number" required value="8080" min="1024" max="65535">
+            </label>
+          </div>
+          <div class="pair">
+            <label>Environment
+              <select name="environment">
+                <option value="dev">Development</option>
+                <option value="staging">Staging</option>
+                <option value="prod">Production</option>
+              </select>
+            </label>
+            <label>How critical?
+              <select name="tier">
+                <option value="standard">Standard</option>
+                <option value="critical">Critical</option>
+              </select>
+            </label>
+          </div>
+          <button type="submit" class="button primary">Create my files</button>
+          <p id="form-error" class="form-error" role="alert"></p>
+        </form>
+
+        <div id="output" class="output">
+          <div class="card empty" id="output-empty">
+            <p><strong>Your files will appear here.</strong></p>
+            <p class="muted">You get canary releases, health probes, autoscaling, a disruption
+            budget and a locked-down network policy without writing any of it.</p>
+          </div>
+          <div id="output-files" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="help" aria-labelledby="help-title">
+      <h2 id="help-title">When things break</h2>
+      <p class="muted">Take a breath. These are the usual first moves.</p>
+
+      <div class="help-grid">
+        <article class="card">
+          <h3>A deploy went wrong</h3>
+          <p>Abort the canary first. The stable version keeps all the traffic.</p>
+          <div class="command"><code>kubectl argo rollouts abort &lt;rollout&gt; -n &lt;namespace&gt;</code></div>
+          <p>Then fix forward with a new image tag.</p>
+        </article>
+        <article class="card">
+          <h3>Something drifted from Git</h3>
+          <p>See what changed before deciding whether to keep it.</p>
+          <div class="command"><code>argocd app diff &lt;app&gt;</code></div>
+          <p>If nobody meant to change it, restore Git’s version.</p>
+          <div class="command"><code>argocd app sync &lt;app&gt;</code></div>
+        </article>
+        <article class="card">
+          <h3>A deployment was rejected</h3>
+          <p>The policy message names the container and the rule. To see everything flagged:</p>
+          <div class="command"><code>kubectl get constraints -o yaml</code></div>
+          <p>Every service needs resource limits, probes and a pinned version.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap muted small">
+    Raw data: <a href="/score">/score</a> · <a href="/metrics">/metrics</a>
+  </footer>
+
+  <noscript><p class="wrap">This console needs JavaScript. The raw report is at /score.</p></noscript>
+</body>
+</html>

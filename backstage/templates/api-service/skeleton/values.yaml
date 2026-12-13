@@ -1,0 +1,12 @@
+owner: ${{ values.owner | dump }}
+tier: ${{ values.tier }}
+environment: ${{ values.environment }}
+image:
+  repository: ${{ values.image | dump }}
+  tag: ${{ values.tag | dump }}
+containerPort: ${{ values.port }}
+replicaCount: ${{ '3' if values.tier == 'critical' else '2' }}
+autoscaling:
+  minReplicas: ${{ '3' if values.tier == 'critical' else '2' }}
+pdb:
+  minAvailable: ${{ '2' if values.tier == 'critical' else '1' }}

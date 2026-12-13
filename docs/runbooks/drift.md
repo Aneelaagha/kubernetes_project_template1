@@ -1,10 +1,16 @@
-# Runbook: GitOps drift detected
+# Runbook: GitOps drift
 
-1. Check which app drifted: `kubectl -n argocd get applications -o wide | grep OutOfSync`
-2. Inspect diff: `argocd app diff <app>`
-3. If the drift is legitimate → the `drift-remediator` opens a PR within ~5 min.
-   - dev/staging: auto-merged.
-   - prod: review and merge manually.
-4. If the drift is malicious/unauthorised → `argocd app sync <app>` to restore Git state,
-   then review API server audit logs for the actor.
-5. If it recurs, check for a second controller writing to the same resource.
+The drift remediator opens a GitHub issue (label `drift`) when an app has been
+out of sync for five minutes. It never changes Git or the cluster itself.
+
+1. See which apps drifted: `kubectl -n argocd get applications`
+2. Look at the actual values: `argocd app diff <app>`
+3. Decide:
+   - **Nobody meant to change it:** `argocd app sync <app>` restores Git's version.
+     Then check the API server audit logs to find out who or what changed it.
+   - **The change is wanted:** make it in Git with a pull request.
+4. Close the issue. If the app drifts again, look for a second controller writing
+   to the same resource.
+
+Apps with `selfHeal: true` are usually corrected before the grace period ends, so
+an issue means Argo CD could not fix it on its own.

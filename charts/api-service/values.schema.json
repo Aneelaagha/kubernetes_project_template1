@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "owner": {"type": "string", "pattern": "^([a-z]+:)?([a-z0-9-]+/)?[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$"},
+    "tier": {"enum": ["standard", "critical"]},
+    "environment": {"enum": ["dev", "staging", "prod"]},
+    "containerPort": {"type": "integer", "minimum": 1024, "maximum": 65535},
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag"],
+      "properties": {
+        "repository": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$"},
+        "tag": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", "not": {"const": "latest"}}
+      }
+    },
+    "securityContext": {
+      "type": "object",
+      "properties": {
+        "runAsUser": {"type": "integer", "minimum": 1000},
+        "readOnlyRootFilesystem": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

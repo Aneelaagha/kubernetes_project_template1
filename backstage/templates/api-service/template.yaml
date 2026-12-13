@@ -3,31 +3,40 @@ kind: Template
 metadata:
   name: api-service
   title: API Service (golden path)
-  description: Deploy a containerized API with canary rollout, probes, PDB, netpol and a Health Score.
+  description: Deploy a containerized API with canary rollout, probes, disruption budget and network policy.
   tags: [kubernetes, gitops, recommended]
 spec:
   owner: platform-team
   type: service
   parameters:
     - title: Service details
-      required: [name, owner, tier]
+      required: [name, owner, tier, environment]
       properties:
-        name: {type: string, pattern: '^[a-z][a-z0-9-]{2,30}$', ui:field: EntityNamePicker}
+        name: {type: string, pattern: '^[a-z][a-z0-9-]{1,28}[a-z0-9]$', ui:field: EntityNamePicker}
         owner: {type: string, ui:field: OwnerPicker}
         tier: {type: string, enum: [standard, critical], default: standard}
         environment: {type: string, enum: [dev, staging, prod], default: dev}
     - title: Runtime
+      required: [image, tag, port]
       properties:
-        image: {type: string, default: ghcr.io/OWNER/example-api}
-        tag: {type: string, default: "1.0.0"}
-        port: {type: number, default: 8080}
+        image: {type: string, pattern: '^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+$'}
+        tag: {type: string, pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$', not: {const: latest}, default: "1.0.0"}
+        port: {type: integer, minimum: 1024, maximum: 65535, default: 8080}
   steps:
     - id: fetch
       name: Fetch skeleton
       action: fetch:template
       input:
         url: ./skeleton
-        values: {${{ parameters }}}
+        targetPath: ./apps/${{ parameters.name }}
+        values:
+          name: ${{ parameters.name }}
+          owner: ${{ parameters.owner }}
+          tier: ${{ parameters.tier }}
+          environment: ${{ parameters.environment }}
+          image: ${{ parameters.image }}
+          tag: ${{ parameters.tag }}
+          port: ${{ parameters.port }}
     - id: pr
       name: Open GitOps PR
       action: publish:github:pull-request
@@ -35,10 +44,9 @@ spec:
         repoUrl: github.com?owner=OWNER&repo=k8s-self-service-platform
         branchName: feat/${{ parameters.name }}
         title: "feat(${{ parameters.name }}): onboard API service"
+        description: Onboards ${{ parameters.name }} to the platform.
         targetBranchName: main
   output:
     links:
       - title: Pull request
         url: ${{ steps.pr.output.remoteUrl }}
-      - title: Health Score
-        url: http://localhost:8080/score
