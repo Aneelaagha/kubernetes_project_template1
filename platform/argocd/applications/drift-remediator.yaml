@@ -1,0 +1,15 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: drift-remediator
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/OWNER/k8s-self-service-platform.git
+    targetRevision: HEAD
+    path: platform/services-manifests/drift-remediator
+  destination: {server: https://kubernetes.default.svc, namespace: platform}
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]

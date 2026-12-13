@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drift-remediator
+  namespace: platform
+  labels: {app.kubernetes.io/name: drift-remediator, platform/owner: platform-team}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: drift-remediator}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: drift-remediator}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: app
+          image: ghcr.io/OWNER/drift-remediator:1.0.0
+          env:
+            - {name: ARGOCD_URL, value: "http://argocd-server.argocd.svc"}
+            - name: ARGOCD_TOKEN
+              valueFrom: {secretKeyRef: {name: drift-remediator, key: argocd-token}}
+            - name: GITHUB_TOKEN
+              valueFrom: {secretKeyRef: {name: drift-remediator, key: github-token}}
+            - {name: GITHUB_REPO, value: "OWNER/k8s-self-service-platform"}
+            - {name: DRIFT_GRACE_SECONDS, value: "300"}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 250m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 20}

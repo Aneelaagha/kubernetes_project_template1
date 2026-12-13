@@ -1,0 +1,8 @@
+owner: ${{ values.owner }}
+tier: ${{ values.tier }}
+replicaCount: ${{ '3' if values.tier == 'critical' else '2' }}
+image:
+  repository: ${{ values.image }}
+  tag: "${{ values.tag }}"
+canary:
+  enabled: true

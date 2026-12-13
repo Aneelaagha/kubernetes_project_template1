@@ -1,0 +1,15 @@
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sDeploymentStandards
+metadata:
+  name: enforce-deployment-standards
+spec:
+  enforcementAction: deny
+  match:
+    kinds:
+      - apiGroups: ["apps", "argoproj.io"]
+        kinds: ["Deployment", "StatefulSet", "DaemonSet", "Rollout"]
+    excludedNamespaces:
+      - kube-system
+      - gatekeeper-system
+      - argocd
+      - monitoring

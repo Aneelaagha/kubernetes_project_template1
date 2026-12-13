@@ -1,0 +1,8 @@
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sDeploymentStandards
+metadata:
+  name: audit-platform-namespaces
+spec:
+  enforcementAction: warn
+  match:
+    namespaces: ["platform", "sandbox"]

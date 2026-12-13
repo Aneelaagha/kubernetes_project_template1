@@ -1,0 +1,37 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: platform-slo-rules
+  namespace: platform
+  labels: {release: kube-prometheus-stack}
+spec:
+  groups:
+    - name: platform.delivery
+      rules:
+        - alert: GitOpsDriftDetected
+          expr: argocd_app_info{sync_status="OutOfSync"} == 1
+          for: 15m
+          labels: {severity: warning, team: platform}
+          annotations:
+            summary: "{{ $labels.name }} drifted from Git for >15m"
+            runbook_url: https://github.com/OWNER/k8s-self-service-platform/blob/main/docs/runbooks/drift.md
+        - alert: CanaryAnalysisFailed
+          expr: increase(argo_rollouts_analysis_run_phase{phase="Failed"}[10m]) > 0
+          labels: {severity: critical, team: platform}
+          annotations:
+            summary: "Canary analysis failed for {{ $labels.rollout }}"
+        - alert: DeploymentSuccessRateLow
+          expr: |
+            sum(rate(argocd_app_sync_total{phase="Succeeded"}[1h]))
+              / clamp_min(sum(rate(argocd_app_sync_total[1h])), 0.001) < 0.95
+          for: 30m
+          labels: {severity: warning, team: platform}
+          annotations:
+            summary: "GitOps sync success rate below 95% SLO"
+    - name: platform.compliance
+      rules:
+        - alert: GatekeeperViolationSpike
+          expr: increase(gatekeeper_violations[1h]) > 5
+          labels: {severity: warning, team: security}
+          annotations:
+            summary: "Admission violations trending up — check policy rollout"

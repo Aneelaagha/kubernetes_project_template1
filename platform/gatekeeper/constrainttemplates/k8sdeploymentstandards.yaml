@@ -1,0 +1,68 @@
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sdeploymentstandards
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sDeploymentStandards
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sdeploymentstandards
+
+        pod_spec[spec] {
+          input.review.object.kind == "Pod"
+          spec := input.review.object.spec
+        }
+        pod_spec[spec] {
+          input.review.object.kind != "Pod"
+          spec := input.review.object.spec.template.spec
+        }
+
+        containers[c] {
+          c := pod_spec[_].containers[_]
+        }
+
+        violation[{"msg": msg}] {
+          containers[c]
+          c.securityContext.privileged == true
+          msg := sprintf("%v: privileged containers are forbidden (container %q)", [input.review.object.metadata.name, c.name])
+        }
+
+        violation[{"msg": msg}] {
+          containers[c]
+          c.securityContext.allowPrivilegeEscalation != false
+          msg := sprintf("%v: allowPrivilegeEscalation must be false (container %q)", [input.review.object.metadata.name, c.name])
+        }
+
+        violation[{"msg": msg}] {
+          containers[c]
+          not c.resources.limits.cpu
+          msg := sprintf("%v: CPU limit is required (container %q)", [input.review.object.metadata.name, c.name])
+        }
+
+        violation[{"msg": msg}] {
+          containers[c]
+          not c.resources.limits.memory
+          msg := sprintf("%v: memory limit is required (container %q)", [input.review.object.metadata.name, c.name])
+        }
+
+        violation[{"msg": msg}] {
+          containers[c]
+          endswith(c.image, ":latest")
+          msg := sprintf("%v: floating :latest tag is forbidden (container %q)", [input.review.object.metadata.name, c.name])
+        }
+
+        violation[{"msg": msg}] {
+          containers[c]
+          not c.readinessProbe
+          msg := sprintf("%v: readinessProbe is required (container %q)", [input.review.object.metadata.name, c.name])
+        }
+
+        violation[{"msg": msg}] {
+          containers[c]
+          not c.livenessProbe
+          msg := sprintf("%v: livenessProbe is required (container %q)", [input.review.object.metadata.name, c.name])
+        }
